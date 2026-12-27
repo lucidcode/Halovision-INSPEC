@@ -19,15 +19,12 @@ from wifi import inspec_stream
 from version import version
 from ota import ota_updater
 
-# Levels stretches the PAG7936's (N6) narrow grey band to the full range. It recalibrates once
-# a minute and waits a few seconds after a sensor reset for auto exposure to settle.
 LEVELS_INTERVAL_MS = 60000
 LEVELS_SETTLE_MS = 3000
 LEVELS_LOW_PERCENTILE = 0.01
 LEVELS_HIGH_PERCENTILE = 0.99
 LEVELS_TARGET_RANGE = 0.8
 LEVELS_MAX_CONTRAST = 3.0
-# Smaller changes are ignored, so recalibrating doesn't add frame-to-frame variance.
 LEVELS_CONTRAST_TOLERANCE = 0.15
 LEVELS_BRIGHTNESS_TOLERANCE = 0.03
 from machine import LED
@@ -74,13 +71,10 @@ class inspec_sensor:
         self.sensor.hmirror(True if self.config.get('HorizontalMirror') else False)
         self.sensor.vflip(True if self.config.get('VerticalFlip') else False)
 
-        self.sensor.framesize(csi.QVGA)
-
-        # The PAG7936 (N6) defaults to its max framerate, which caps auto exposure
-        # at ~8 ms and leaves night frames underexposed. A lower framerate lets AE
-        # use longer exposures. 0 keeps the sensor default.
         if self.config.get('FrameRate') and self.sensor.cid() == csi.PAG7936:
             self.sensor.framerate(self.config.get('FrameRate'))
+
+        self.sensor.framesize(csi.QVGA)
 
         pixformat_map = {
             'RGB565': csi.RGB565,
@@ -96,8 +90,6 @@ class inspec_sensor:
         if getattr(self, 'eyes', None):
             self.eyes.set_pixformat(fmt)
 
-        # The PAG7936 ignores contrast and brightness, and its ISP leaves night frames between
-        # about 30 and 80 of 255. Levels does in software what contrast(3) does on the OV5640.
         self.levels_enabled = (self.config.get('Levels') and fmt == csi.GRAYSCALE
                                and self.sensor.cid() == csi.PAG7936)
         self.levels = None
@@ -155,6 +147,14 @@ class inspec_sensor:
         self.levels = (contrast, brightness)
         print(f'Levels {low * 255:.0f}-{high * 255:.0f}: contrast {contrast:.2f}, brightness {brightness:.2f}')
 
+    def pixel_threshold(self):
+        # The stretch scales frame-to-frame differences, noise included, so scale the threshold
+        # with it to keep PixelThreshold in unstretched sensor levels.
+        threshold = self.config.get('PixelThreshold')
+        if self.levels:
+            threshold = round(threshold * self.levels[0])
+        return threshold
+
     def monitor(self):
         while True:
             try:
@@ -176,9 +176,10 @@ class inspec_sensor:
 
                 self.face.detect(self.img, self.global_variance, self.variance)
                 self.regions = self.face.regions()
-                self.global_variance, self.variance = self.img.variation(self.extra_fb, self.config.get('PixelThreshold'), self.config.get('PixelRange'), *self.regions)
+                pixel_threshold = self.pixel_threshold()
+                self.global_variance, self.variance = self.img.variation(self.extra_fb, pixel_threshold, self.config.get('PixelRange'), *self.regions)
 
-                self.eye_variance = self.eyes.compare(self.img, self.face.eye_lag_regions(), self.face.has_face)
+                self.eye_variance = self.eyes.compare(self.img, self.face.eye_lag_regions(), self.face.has_face, pixel_threshold)
 
                 self.record_frames()
 

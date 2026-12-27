@@ -650,14 +650,12 @@ static int configure(omv_csi_t *csi, omv_csi_framesize_t target, int framerate) 
     ret |= omv_i2c_write_reg(csi->i2c, csi->slv_addr, FRAME_TIME_7_0, 2, PAG7936_FRAME_TIME_L(frame_time), 1);
 
     if (state->gain_auto && state->expo_auto) {
-        // Full auto: clamp AE_MAXEXPO ceiling to the new frame time so the AE engine
-        // cannot pick an exposure longer than the frame allows, then commit.
-        uint8_t exph, expm, expl;
+        // Full auto: set the AE_MAXEXPO ceiling from the new frame time, then commit. Don't
+        // derive it from the current ceiling, or it could only ever be lowered and a slower
+        // framerate would never allow longer exposures.
+        uint8_t exph;
         ret |= omv_i2c_read_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_17_16, 2, &exph, 1);
-        ret |= omv_i2c_read_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_15_8, 2, &expm, 1);
-        ret |= omv_i2c_read_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_7_0, 2, &expl, 1);
-        int32_t max_expo = IM_CLAMP(PAG7936_EXPOSURE(exph, expm, expl), PAG7936_EXP_MIN,
-                                    frame_time - PAG7936_EXP_MARGIN) / PAG7936_EXP_DIV;
+        int32_t max_expo = IM_MAX(frame_time - PAG7936_EXP_MARGIN, PAG7936_EXP_MIN) / PAG7936_EXP_DIV;
         ret |= omv_i2c_write_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_17_16, 2, PAG7936_EXPOSURE_H(exph, max_expo), 1);
         ret |= omv_i2c_write_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_15_8, 2, PAG7936_EXPOSURE_M(max_expo), 1);
         ret |= omv_i2c_write_reg(csi->i2c, csi->slv_addr, AE_MAXEXPO_7_0, 2, PAG7936_EXPOSURE_L(max_expo), 1);
